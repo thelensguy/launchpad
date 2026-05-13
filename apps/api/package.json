@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nest build",
-    "start:dev": "nest start --watch",
+    "start:dev": "set -a && . ./.env && set +a && nest start --watch",
     "test": "jest",
     "test:watch": "jest --watch"
   },

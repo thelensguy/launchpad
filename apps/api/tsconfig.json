@@ -9,11 +9,8 @@
     "strict": true,
     "skipLibCheck": true,
     "declaration": true,
-    "outDir": "./dist",
-    "baseUrl": "./",
-    "paths": {
-      "@launchpad/shared-types": ["../../packages/shared-types/src"]
-    }
+    "rootDir": "src",
+    "outDir": "./dist"
   },
   "include": ["src/**/*"]
 }
