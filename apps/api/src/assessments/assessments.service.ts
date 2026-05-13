@@ -60,6 +60,11 @@ export class AssessmentsService {
     );
 
     await this.touchTopic(input.topicSlug, feedback.score, createdAt);
+    if (feedback.score >= 80) {
+      await this.markProblemMastered(input.topicSlug, input.problemId).catch((err) =>
+        console.error('[Mastery] markProblemMastered failed:', err),
+      );
+    }
     await this.checkMasteryProgression(input.topicSlug).catch((err) =>
       console.error('[Mastery] progression check failed:', err),
     );
@@ -143,6 +148,18 @@ export class AssessmentsService {
       conceptsCovered: ['basic-understanding'],
       score,
     };
+  }
+
+  private async markProblemMastered(topicSlug: string, problemId: string): Promise<void> {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: userPK(), SK: topicSK(topicSlug) },
+        UpdateExpression:
+          'SET masteredProblems = list_append(if_not_exists(masteredProblems, :empty), :item)',
+        ExpressionAttributeValues: { ':empty': [], ':item': [problemId] },
+      }),
+    );
   }
 
   private async checkMasteryProgression(topicSlug: string): Promise<void> {

@@ -16,6 +16,8 @@ export interface Topic {
   masteryLevel: 1 | 2 | 3 | 4 | 5;
   /** Broad domain grouping (e.g. 'databases', 'networking'). Null until classified. */
   domain: string | null;
+  /** Problem IDs the user has scored >= 80 on. */
+  masteredProblems?: string[];
   createdAt: string;
 }
 
@@ -81,4 +83,11 @@ export interface SubmissionInput {
   topicSlug: string;
   problemId: string;
   solution: string;
+}
+
+/** Request body for POST /topics/:slug/new-problem. */
+export interface NewProblemInput {
+  problemId: string;
+  currentScore: number;
+  level?: KnowledgeLevel;
 }

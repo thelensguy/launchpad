@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { v4 as uuid } from 'uuid';
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { ddb, TABLE_NAME, userPK, problemSK } from '../common/dynamo';
-import type { Problem } from '@launchpad/shared-types';
+import { ddb, TABLE_NAME, userPK, topicSK, problemSK } from '../common/dynamo';
+import type { Problem, KnowledgeLevel } from '@launchpad/shared-types';
 
 const anthropic = new Anthropic();
 const MODEL = 'claude-sonnet-4-20250514';
@@ -22,8 +23,8 @@ function stripCodeFences(text: string): string {
 
 @Injectable()
 export class ProblemsService {
-  async generate(topicSlug: string, title: string): Promise<Problem[]> {
-    const cores = await this.generateProblems(title, topicSlug);
+  async generate(topicSlug: string, title: string, level: KnowledgeLevel = 'familiar'): Promise<Problem[]> {
+    const cores = await this.generateProblems(title, topicSlug, level);
     const sliced = cores.slice(0, 3);
 
     const problems: Problem[] = sliced.map((p, i) => ({
@@ -46,8 +47,51 @@ export class ProblemsService {
     return problems;
   }
 
-  private async generateProblems(title: string, topicSlug: string): Promise<ProblemCore[]> {
-    console.log(`[ProblemsService] Calling real Claude API for problems: "${title}"`);
+  private levelPrompt(title: string, level: KnowledgeLevel): string {
+    if (level === 'eli5') {
+      return (
+        `Generate 3 practice questions for someone who just learned the concept of ${title} for the first time. They have NO prior technical knowledge of this topic. Questions should:\n` +
+        '- Test conceptual understanding using analogies and plain language\n' +
+        '- NOT require writing code or knowing syntax\n' +
+        '- Ask the student to explain the concept in their own words, or identify correct/incorrect statements about it\n' +
+        '- Progress from very basic to slightly less basic\n\n' +
+        'Return a JSON array with exactly this shape:\n' +
+        '[{ "problem": string, "expectedConcepts": string[], "difficulty": "beginner"|"intermediate"|"advanced" }]\n\n' +
+        'Rules:\n' +
+        '- Use difficulty values: "beginner", "beginner", "intermediate" (no "advanced" for ELI5)\n' +
+        '- expectedConcepts: 1-3 short slug-like strings (e.g. "basic-understanding", "analogy-mapping")\n' +
+        '- Return only the JSON array, nothing else'
+      );
+    }
+    if (level === 'practitioner') {
+      return (
+        `Generate 3 practice problems for an experienced engineer who already understands ${title} conceptually. Problems should:\n` +
+        '- Focus on edge cases, failure modes, and tradeoffs\n' +
+        `- Include at least one scenario where ${title} is the WRONG choice and ask them to explain why\n` +
+        '- Require specific technical knowledge (syntax, config, real-world constraints)\n\n' +
+        'Return a JSON array with exactly this shape:\n' +
+        '[{ "problem": string, "expectedConcepts": string[], "difficulty": "beginner"|"intermediate"|"advanced" }]\n\n' +
+        'Rules:\n' +
+        '- Use difficulty values: "intermediate", "advanced", "advanced"\n' +
+        '- expectedConcepts: 1-3 short slug-like strings (e.g. "failure-modes", "tradeoffs")\n' +
+        '- Return only the JSON array, nothing else'
+      );
+    }
+    // familiar (default)
+    return (
+      `Generate 3 practice problems for an engineer learning about: ${title}\n\n` +
+      'Return a JSON array with exactly this shape:\n' +
+      '[{ "problem": string, "expectedConcepts": string[], "difficulty": "beginner"|"intermediate"|"advanced" }]\n\n' +
+      'Rules:\n' +
+      '- One problem per difficulty level: beginner, intermediate, advanced\n' +
+      '- Problems should use real code prompts where applicable, not abstract questions\n' +
+      '- expectedConcepts: 1-3 short slug-like strings (e.g. "cold-start", "memory-management")\n' +
+      '- Return only the JSON array, nothing else'
+    );
+  }
+
+  private async generateProblems(title: string, topicSlug: string, level: KnowledgeLevel): Promise<ProblemCore[]> {
+    console.log(`[ProblemsService] Calling real Claude API for problems: "${title}" (level: ${level})`);
     try {
       const response = await anthropic.messages.create({
         model: MODEL,
@@ -58,15 +102,7 @@ export class ProblemsService {
         messages: [
           {
             role: 'user',
-            content:
-              `Generate 3 practice problems for an engineer learning about: ${title}\n\n` +
-              'Return a JSON array with exactly this shape:\n' +
-              '[{ "problem": string, "expectedConcepts": string[], "difficulty": "beginner"|"intermediate"|"advanced" }]\n\n' +
-              'Rules:\n' +
-              '- One problem per difficulty level: beginner, intermediate, advanced\n' +
-              '- Problems should use real code prompts where applicable, not abstract questions\n' +
-              '- expectedConcepts: 1-3 short slug-like strings (e.g. "cold-start", "memory-management")\n' +
-              '- Return only the JSON array, nothing else',
+            content: this.levelPrompt(title, level),
           },
         ],
       });
@@ -80,6 +116,72 @@ export class ProblemsService {
       console.error('[ProblemsService] Claude API error, using mock problems:', err);
       return this.mockProblems(title);
     }
+  }
+
+  async generateReplacement(
+    topicSlug: string,
+    problemId: string,
+    currentScore: number,
+    level: KnowledgeLevel = 'familiar',
+  ): Promise<Problem> {
+    const [topicRes, problemRes] = await Promise.all([
+      ddb.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: userPK(), SK: topicSK(topicSlug) } })),
+      ddb.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: userPK(), SK: `PROBLEM#${problemId}` } })),
+    ]);
+    const title: string = topicRes.Item?.title ?? topicSlug;
+    const originalText: string = problemRes.Item?.problem ?? '(original problem not found)';
+    const originalDifficulty: string = problemRes.Item?.difficulty ?? 'intermediate';
+
+    console.log(`[ProblemsService] Calling real Claude API for replacement problem: "${title}" (score: ${currentScore})`);
+
+    let core: ProblemCore;
+    try {
+      const response = await anthropic.messages.create({
+        model: MODEL,
+        max_tokens: 1000,
+        system:
+          'You are creating a replacement practice problem for a software engineer. ' +
+          'Return only valid JSON with no markdown wrapping, prose, or explanation.',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `The user just answered this problem about ${title}:\n"${originalText}"\n` +
+              `They scored ${currentScore}/100 (original difficulty: ${originalDifficulty}).\n\n` +
+              'Generate ONE new problem on the same concept that:\n' +
+              '- Approaches it from a completely different angle\n' +
+              `- Is slightly harder if score >= 80, similar difficulty if score < 80\n` +
+              '- Cannot be answered correctly using the same answer they just gave\n\n' +
+              'Return a single JSON object with exactly this shape:\n' +
+              '{ "problem": string, "expectedConcepts": string[], "difficulty": "beginner"|"intermediate"|"advanced" }\n' +
+              'Return only the JSON object, nothing else.',
+          },
+        ],
+      });
+
+      const block = response.content[0];
+      if (block.type !== 'text') throw new Error('Unexpected content type from Claude');
+      core = ProblemItemSchema.parse(JSON.parse(stripCodeFences(block.text)));
+    } catch (err) {
+      console.error('[ProblemsService] Claude API error generating replacement, using fallback:', err);
+      core = {
+        problem: `Try this angle on ${title}: describe a real-world scenario where getting this wrong would cause a production incident, and explain how you would prevent it.`,
+        expectedConcepts: ['applied-understanding', 'failure-modes'],
+        difficulty: currentScore >= 80 ? 'advanced' : (originalDifficulty as ProblemCore['difficulty']),
+      };
+    }
+
+    const newId = `${topicSlug}#r-${uuid()}`;
+    const problem: Problem = { ...core, id: newId, topicSlug };
+
+    await ddb.send(
+      new PutCommand({
+        TableName: TABLE_NAME,
+        Item: { PK: userPK(), SK: `PROBLEM#${newId}`, ...problem },
+      }),
+    );
+
+    return problem;
   }
 
   private mockProblems(title: string): ProblemCore[] {

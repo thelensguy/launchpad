@@ -2,18 +2,22 @@
 
 import { useState } from 'react';
 import { api } from '../lib/api';
-import type { Feedback, Problem } from '@launchpad/shared-types';
+import type { Feedback, KnowledgeLevel, Problem } from '@launchpad/shared-types';
 
 export function SubmissionForm({
   topicSlug,
-  problem,
+  problem: initialProblem,
+  level = 'familiar',
 }: {
   topicSlug: string;
   problem: Problem;
+  level?: KnowledgeLevel;
 }) {
+  const [activeProblem, setActiveProblem] = useState<Problem>(initialProblem);
   const [solution, setSolution] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [loadingVariation, setLoadingVariation] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
@@ -23,7 +27,7 @@ export function SubmissionForm({
     try {
       const submission = await api.submitSolution({
         topicSlug,
-        problemId: problem.id,
+        problemId: activeProblem.id,
         solution,
       });
       setFeedback(submission.feedback);
@@ -34,27 +38,51 @@ export function SubmissionForm({
     }
   }
 
-  return (
-    <form onSubmit={onSubmit} className="grid gap-3">
-      <textarea
-        value={solution}
-        onChange={(e) => setSolution(e.target.value)}
-        required
-        rows={6}
-        placeholder="Your solution — code or written answer"
-        className="border border-gray-300 rounded p-2 font-mono text-sm"
-        disabled={!!feedback}
-      />
+  async function onTryVariation() {
+    if (!feedback) return;
+    setLoadingVariation(true);
+    setError(null);
+    try {
+      const next = await api.newProblem(topicSlug, {
+        problemId: activeProblem.id,
+        currentScore: feedback.score,
+        level,
+      });
+      setActiveProblem(next);
+      setSolution('');
+      setFeedback(null);
+    } catch (err: any) {
+      setError(err.message ?? 'Failed to generate new problem');
+    } finally {
+      setLoadingVariation(false);
+    }
+  }
 
-      {!feedback && (
-        <button
-          type="submit"
-          disabled={submitting}
-          className="bg-black text-white rounded px-4 py-2 text-sm disabled:opacity-50 justify-self-start"
-        >
-          {submitting ? 'Evaluating…' : 'Submit'}
-        </button>
-      )}
+  return (
+    <div className="grid gap-3">
+      <p className="mb-1">{activeProblem.problem}</p>
+
+      <form onSubmit={onSubmit} className="grid gap-3">
+        <textarea
+          value={solution}
+          onChange={(e) => setSolution(e.target.value)}
+          required
+          rows={6}
+          placeholder="Your solution — code or written answer"
+          className="border border-gray-300 rounded p-2 font-mono text-sm"
+          disabled={!!feedback}
+        />
+
+        {!feedback && (
+          <button
+            type="submit"
+            disabled={submitting}
+            className="bg-black text-white rounded px-4 py-2 text-sm disabled:opacity-50 justify-self-start"
+          >
+            {submitting ? 'Evaluating…' : 'Submit'}
+          </button>
+        )}
+      </form>
 
       {error && <p className="text-red-600 text-sm">{error}</p>}
 
@@ -76,8 +104,20 @@ export function SubmissionForm({
               <li key={i}>{s}</li>
             ))}
           </ul>
+
+          <button
+            onClick={onTryVariation}
+            disabled={loadingVariation}
+            className="mt-4 text-sm text-blue-600 hover:underline disabled:opacity-50"
+          >
+            {loadingVariation
+              ? 'Generating…'
+              : feedback.score >= 80
+              ? 'Try a harder variation →'
+              : 'Try again with a different angle →'}
+          </button>
         </div>
       )}
-    </form>
+    </div>
   );
 }

@@ -2,6 +2,7 @@ import type {
   GraphState,
   LearnTopicInput,
   Module,
+  NewProblemInput,
   Problem,
   Submission,
   SubmissionInput,
@@ -51,5 +52,11 @@ export const api = {
   archiveTopic: (slug: string) =>
     jsonFetch<{ slug: string; status: 'archived' }>(`/topics/${slug}/archive`, {
       method: 'PATCH',
+    }),
+
+  newProblem: (slug: string, input: NewProblemInput) =>
+    jsonFetch<Problem>(`/topics/${slug}/new-problem`, {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
 };

@@ -56,7 +56,7 @@ export class TopicsService {
 
     const [module, problems] = await Promise.all([
       this.modules.generate(slug, title, level),
-      this.problems.generate(slug, title),
+      this.problems.generate(slug, title, level),
     ]);
 
     return { topic, module, problems };
@@ -74,6 +74,15 @@ export class TopicsService {
       }),
     );
     return ((res.Items ?? []) as Topic[]).filter((t) => t.status !== 'archived');
+  }
+
+  async newProblem(
+    slug: string,
+    problemId: string,
+    currentScore: number,
+    level: KnowledgeLevel = 'familiar',
+  ): Promise<Problem> {
+    return this.problems.generateReplacement(slug, problemId, currentScore, level);
   }
 
   async archive(slug: string): Promise<{ slug: string; status: 'archived' }> {
