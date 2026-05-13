@@ -47,4 +47,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ topicSlug }),
     }),
+
+  archiveTopic: (slug: string) =>
+    jsonFetch<{ slug: string; status: 'archived' }>(`/topics/${slug}/archive`, {
+      method: 'PATCH',
+    }),
 };

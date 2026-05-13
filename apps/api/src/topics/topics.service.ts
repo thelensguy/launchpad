@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import slugify from 'slugify';
 import {
   ddb,
@@ -42,6 +42,8 @@ export class TopicsService {
       status: 'ready',
       lastPracticedAt: null,
       confidenceScore: 0,
+      masteryLevel: 1,
+      domain: null,
       createdAt: now,
     };
 
@@ -71,7 +73,20 @@ export class TopicsService {
         },
       }),
     );
-    return (res.Items ?? []) as Topic[];
+    return ((res.Items ?? []) as Topic[]).filter((t) => t.status !== 'archived');
+  }
+
+  async archive(slug: string): Promise<{ slug: string; status: 'archived' }> {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: userPK(), SK: topicSK(slug) },
+        UpdateExpression: 'SET #st = :archived',
+        ExpressionAttributeNames: { '#st': 'status' },
+        ExpressionAttributeValues: { ':archived': 'archived' },
+      }),
+    );
+    return { slug, status: 'archived' };
   }
 
   async detail(slug: string): Promise<{

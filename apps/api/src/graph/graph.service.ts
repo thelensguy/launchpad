@@ -28,8 +28,11 @@ export class GraphService {
     );
 
     const items = res.Items ?? [];
-    const topics = items.filter((i) => i.SK.startsWith('TOPIC#')) as Topic[];
-    const edges = items.filter((i) => i.SK.startsWith('EDGE#')) as Edge[];
+    const topics = (items.filter((i) => i.SK.startsWith('TOPIC#')) as Topic[])
+      .filter((t) => t.status !== 'archived');
+    const activeSlugs = new Set(topics.map((t) => t.slug));
+    const edges = (items.filter((i) => i.SK.startsWith('EDGE#')) as Edge[])
+      .filter((e) => activeSlugs.has(e.fromSlug) && activeSlugs.has(e.toSlug));
 
     return { topics, edges };
   }
@@ -58,6 +61,8 @@ export class GraphService {
         status: 'ready',
         lastPracticedAt: null,
         confidenceScore: 0,
+        masteryLevel: 1,
+        domain: null,
         createdAt: now,
       };
 

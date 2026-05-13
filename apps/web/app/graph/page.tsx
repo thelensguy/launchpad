@@ -88,10 +88,19 @@ function graphToReactFlow(state: GraphState): {
   const radius = 200;
   const n = state.topics.length;
 
+  const MASTERY_WIDTH: Record<1 | 2 | 3 | 4 | 5, number> = {
+    1: 100,
+    2: 115,
+    3: 130,
+    4: 145,
+    5: 160,
+  };
+
   const nodes: Node[] = state.topics.map((t, i) => {
     const angle = (i / Math.max(n, 1)) * Math.PI * 2;
     const opacity = fadeFromLastPracticed(t.lastPracticedAt);
     const color = colorFromConfidence(t.confidenceScore);
+    const width = MASTERY_WIDTH[t.masteryLevel ?? 1];
 
     return {
       id: t.slug,
@@ -108,7 +117,7 @@ function graphToReactFlow(state: GraphState): {
         borderRadius: 8,
         padding: 10,
         fontSize: 12,
-        minWidth: 120,
+        width,
       },
     };
   });

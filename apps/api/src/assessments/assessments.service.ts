@@ -60,6 +60,9 @@ export class AssessmentsService {
     );
 
     await this.touchTopic(input.topicSlug, feedback.score, createdAt);
+    await this.checkMasteryProgression(input.topicSlug).catch((err) =>
+      console.error('[Mastery] progression check failed:', err),
+    );
 
     return submission;
   }
@@ -140,6 +143,52 @@ export class AssessmentsService {
       conceptsCovered: ['basic-understanding'],
       score,
     };
+  }
+
+  private async checkMasteryProgression(topicSlug: string): Promise<void> {
+    const topicRes = await ddb.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: userPK(), SK: topicSK(topicSlug) },
+      }),
+    );
+    const currentLevel: number = topicRes.Item?.masteryLevel ?? 1;
+
+    // Levels 4 and 5 are reserved for the revisit flow
+    if (currentLevel >= 3) return;
+
+    const submissions = await this.listByTopic(topicSlug);
+    const complete = submissions.filter((s) => s.status === 'complete');
+
+    let targetLevel = currentLevel;
+
+    // Level 1 → 2: first submitted solution
+    if (targetLevel === 1 && complete.length >= 1) {
+      targetLevel = 2;
+    }
+
+    // Level 2 → 3: at least 3 submissions with average score above 70
+    // Checked against targetLevel so a 1→3 jump is possible in one call
+    if (targetLevel === 2 && complete.length >= 3) {
+      const avg =
+        complete.reduce((sum, s) => sum + (s.feedback?.score ?? 0), 0) /
+        complete.length;
+      if (avg > 70) {
+        targetLevel = 3;
+      }
+    }
+
+    if (targetLevel > currentLevel) {
+      console.log(`[Mastery] ${topicSlug} advanced to level ${targetLevel}`);
+      await ddb.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: userPK(), SK: topicSK(topicSlug) },
+          UpdateExpression: 'SET masteryLevel = :level',
+          ExpressionAttributeValues: { ':level': targetLevel },
+        }),
+      );
+    }
   }
 
   private async touchTopic(slug: string, newScore: number, when: string) {

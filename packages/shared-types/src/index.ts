@@ -1,7 +1,7 @@
 // Domain types shared between the API and the web frontend.
 // These shapes flow over the wire — keep them thin and serializable.
 
-export type TopicStatus = 'generating' | 'ready' | 'in-progress' | 'completed';
+export type TopicStatus = 'generating' | 'ready' | 'in-progress' | 'completed' | 'archived';
 
 /** A skill node in the user's graph. */
 export interface Topic {
@@ -12,6 +12,10 @@ export interface Topic {
   lastPracticedAt: string | null;
   /** 0-100 aggregated from assessments. Drives node color intensity. */
   confidenceScore: number;
+  /** 1-5 depth of mastery; drives node size in the graph. Defaults to 1. */
+  masteryLevel: 1 | 2 | 3 | 4 | 5;
+  /** Broad domain grouping (e.g. 'databases', 'networking'). Null until classified. */
+  domain: string | null;
   createdAt: string;
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import { api } from '../../../lib/api';
@@ -10,6 +10,7 @@ import { SubmissionForm } from '../../../components/SubmissionForm';
 
 export default function TopicDetailPage() {
   const params = useParams<{ slug: string }>();
+  const router = useRouter();
   const [data, setData] = useState<{
     topic: Topic | null;
     module: Module | null;
@@ -56,12 +57,22 @@ export default function TopicDetailPage() {
         ))}
       </section>
 
-      <div className="mt-12 pt-8 border-t">
+      <div className="mt-12 pt-8 border-t flex items-center justify-between">
         <button
           onClick={() => api.suggestNext(data.topic!.slug).then(() => window.location.reload())}
           className="text-sm text-blue-600 hover:underline"
         >
           I get this — suggest what to learn next →
+        </button>
+        <button
+          onClick={() => {
+            if (window.confirm('Are you sure? This hides the topic from your graph.')) {
+              api.archiveTopic(data.topic!.slug).then(() => router.push('/graph'));
+            }
+          }}
+          className="text-sm text-gray-400 hover:text-red-500"
+        >
+          Archive topic
         </button>
       </div>
     </main>

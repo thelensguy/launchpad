@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { TopicsService } from './topics.service';
 
@@ -26,5 +26,10 @@ export class TopicsController {
   @Get(':slug')
   async detail(@Param('slug') slug: string) {
     return this.topics.detail(slug);
+  }
+
+  @Patch(':slug/archive')
+  async archive(@Param('slug') slug: string) {
+    return this.topics.archive(slug);
   }
 }
