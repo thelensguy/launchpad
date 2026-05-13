@@ -1,0 +1,15 @@
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    container_name: launchpad-dynamodb
+    ports:
+      - "8000:8000"
+    command: -jar DynamoDBLocal.jar -sharedDb -inMemory
+
+  # Phase 3 only - LocalStack for testing SQS locally before AWS deployment
+  # localstack:
+  #   image: localstack/localstack:latest
+  #   ports:
+  #     - "4566:4566"
+  #   environment:
+  #     - SERVICES=sqs
