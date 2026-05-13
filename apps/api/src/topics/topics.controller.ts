@@ -4,6 +4,7 @@ import { TopicsService } from './topics.service';
 
 const LearnSchema = z.object({
   title: z.string().min(3).max(120),
+  level: z.enum(['eli5', 'familiar', 'practitioner']).default('familiar'),
 });
 
 @Controller('topics')
@@ -13,8 +14,8 @@ export class TopicsController {
   /** Kick off learning a new topic. Generates module + problems. */
   @Post('learn')
   async learn(@Body() body: unknown) {
-    const { title } = LearnSchema.parse(body);
-    return this.topics.learn(title);
+    const { title, level } = LearnSchema.parse(body);
+    return this.topics.learn(title, level);
   }
 
   @Get()

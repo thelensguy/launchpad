@@ -64,9 +64,12 @@ export interface GraphState {
   edges: Edge[];
 }
 
+export type KnowledgeLevel = 'eli5' | 'familiar' | 'practitioner';
+
 /** Request body for POST /topics/learn. */
 export interface LearnTopicInput {
   title: string;               // Free text — AI generates the slug
+  level?: KnowledgeLevel;      // Defaults to 'familiar' server-side
 }
 
 /** Request body for POST /submissions. */

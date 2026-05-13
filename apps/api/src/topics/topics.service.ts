@@ -11,7 +11,7 @@ import {
 } from '../common/dynamo';
 import { ModulesService } from '../modules/modules.service';
 import { ProblemsService } from '../problems/problems.service';
-import type { Topic, Module, Problem } from '@launchpad/shared-types';
+import type { Topic, Module, Problem, KnowledgeLevel } from '@launchpad/shared-types';
 
 @Injectable()
 export class TopicsService {
@@ -28,7 +28,7 @@ export class TopicsService {
    *          module + problem generation to SQS, return immediately. A
    *          worker Lambda fills in the content.
    */
-  async learn(title: string): Promise<{
+  async learn(title: string, level: KnowledgeLevel = 'familiar'): Promise<{
     topic: Topic;
     module: Module;
     problems: Problem[];
@@ -53,7 +53,7 @@ export class TopicsService {
     );
 
     const [module, problems] = await Promise.all([
-      this.modules.generate(slug, title),
+      this.modules.generate(slug, title, level),
       this.problems.generate(slug, title),
     ]);
 
