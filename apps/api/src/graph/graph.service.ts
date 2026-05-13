@@ -1,17 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import { PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
 import slugify from 'slugify';
-import {
-  ddb,
-  TABLE_NAME,
-  userPK,
-  edgeSK,
-} from '../common/dynamo';
+import { ddb, TABLE_NAME, userPK, edgeSK } from '../common/dynamo';
 import type { Edge, GraphState, Topic } from '@launchpad/shared-types';
+
+const anthropic = new Anthropic();
+const MODEL = 'claude-sonnet-4-20250514';
+
+const SuggestionSchema = z.object({ title: z.string(), reason: z.string() });
+const SuggestionsResponseSchema = z.array(SuggestionSchema).min(1);
+
+function stripCodeFences(text: string): string {
+  return text.trim().replace(/^```(?:\w+)?\n?/, '').replace(/\n?```$/, '').trim();
+}
 
 @Injectable()
 export class GraphService {
-  /** Returns all topics and edges in one shape ready for the frontend. */
   async getState(): Promise<GraphState> {
     const res = await ddb.send(
       new QueryCommand({
@@ -28,33 +34,13 @@ export class GraphService {
     return { topics, edges };
   }
 
-  /**
-   * Suggest 3-5 topics adjacent to the given one. The prompt includes the
-   * user's existing topics so the AI doesn't suggest duplicates and can
-   * form a coherent learning progression.
-   *
-   * Phase 1: mocked suggestions based on the topic name.
-   * Phase 2: real Claude call:
-   *
-   *   "The user just completed learning <topicTitle>. They already know:
-   *    <list of existing topic titles>. Suggest 3-5 topics that are natural
-   *    next steps from <topicTitle> — adjacent concepts, deeper dives, or
-   *    related techniques. Do not suggest anything in the existing list.
-   *    Return JSON: [{ title: string, reason: string }, ...]"
-   *
-   * Each suggestion becomes:
-   *   - A new TOPIC record with status='ready' (not 'generating' — these
-   *     are placeholders, content is generated when user clicks to learn)
-   *   - An EDGE record connecting the source topic to the new one
-   */
   async suggestNext(fromSlug: string): Promise<{ created: Topic[]; edges: Edge[] }> {
     const state = await this.getState();
     const fromTopic = state.topics.find((t) => t.slug === fromSlug);
     if (!fromTopic) return { created: [], edges: [] };
 
-    await new Promise((r) => setTimeout(r, 700));
-
-    const suggested = this.mockSuggestions(fromTopic.title);
+    const existingTitles = state.topics.map((t) => t.title);
+    const suggested = await this.generateSuggestions(fromTopic.title, existingTitles);
 
     const now = new Date().toISOString();
     const existingSlugs = new Set(state.topics.map((t) => t.slug));
@@ -102,8 +88,45 @@ export class GraphService {
     return { created, edges: newEdges };
   }
 
+  private async generateSuggestions(fromTitle: string, existingTitles: string[]): Promise<string[]> {
+    console.log(`[GraphService] Calling real Claude API for suggestions from: "${fromTitle}"`);
+    try {
+      const response = await anthropic.messages.create({
+        model: MODEL,
+        max_tokens: 2000,
+        system:
+          'You are a curriculum designer for software engineers. ' +
+          'Return only valid JSON with no markdown wrapping, prose, or explanation.',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `The user just completed learning about: ${fromTitle}\n\n` +
+              `They already know: ${existingTitles.join(', ')}\n\n` +
+              'Suggest 3-5 topics that are natural next steps — adjacent concepts, ' +
+              'deeper dives, or related techniques. Do not suggest anything already in the existing list.\n\n' +
+              'Return a JSON array with this shape:\n' +
+              '[{ "title": string, "reason": string }]\n\n' +
+              'title: a short, specific topic name (e.g. "DynamoDB Global Secondary Indexes")\n' +
+              'reason: one sentence explaining why this is a good next step\n' +
+              'Return only the JSON array, nothing else.',
+          },
+        ],
+      });
+
+      const block = response.content[0];
+      if (block.type !== 'text') throw new Error('Unexpected content type from Claude');
+
+      const parsed = JSON.parse(stripCodeFences(block.text));
+      const validated = SuggestionsResponseSchema.parse(parsed);
+      return validated.map((s) => s.title);
+    } catch (err) {
+      console.error('[GraphService] Claude API error, using mock suggestions:', err);
+      return this.mockSuggestions(fromTitle);
+    }
+  }
+
   private mockSuggestions(fromTitle: string): string[] {
-    // Replace with real Claude call in Phase 2.
     return [
       `${fromTitle} — common pitfalls`,
       `${fromTitle} in production`,

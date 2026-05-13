@@ -3,8 +3,11 @@ import {
   PutCommand,
   QueryCommand,
   UpdateCommand,
+  GetCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { v4 as uuid } from 'uuid';
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
 import {
   ddb,
   TABLE_NAME,
@@ -18,18 +21,21 @@ import type {
   Feedback,
 } from '@launchpad/shared-types';
 
-/**
- * Assesses a submitted solution and updates the topic's confidence score.
- *
- * Phase 1: mocked AI feedback, deterministic-ish based on solution length.
- * Phase 2: real Claude call:
- *
- *   "You are reviewing a solution from an engineer learning <topic>. The
- *    problem was: <problem>. They submitted: <solution>.
- *    Return JSON: { summary, strengths[], improvements[], conceptsCovered[],
- *    score (0-100) }. Be encouraging but honest. Score reflects whether they
- *    appear to understand the concept, not code golf quality."
- */
+const anthropic = new Anthropic();
+const MODEL = 'claude-sonnet-4-20250514';
+
+const FeedbackSchema = z.object({
+  summary: z.string(),
+  strengths: z.array(z.string()),
+  improvements: z.array(z.string()),
+  conceptsCovered: z.array(z.string()),
+  score: z.number().min(0).max(100),
+});
+
+function stripCodeFences(text: string): string {
+  return text.trim().replace(/^```(?:\w+)?\n?/, '').replace(/\n?```$/, '').trim();
+}
+
 @Injectable()
 export class AssessmentsService {
   async submit(input: SubmissionInput): Promise<Submission> {
@@ -49,16 +55,10 @@ export class AssessmentsService {
     await ddb.send(
       new PutCommand({
         TableName: TABLE_NAME,
-        Item: {
-          PK: userPK(),
-          SK: submissionSK(id),
-          ...submission,
-        },
+        Item: { PK: userPK(), SK: submissionSK(id), ...submission },
       }),
     );
 
-    // Update the topic's confidenceScore (running average) and lastPracticedAt.
-    // Note: in production, do this as a transaction with the submission write.
     await this.touchTopic(input.topicSlug, feedback.score, createdAt);
 
     return submission;
@@ -81,29 +81,68 @@ export class AssessmentsService {
   }
 
   private async judge(input: SubmissionInput): Promise<Feedback> {
-    await new Promise((r) => setTimeout(r, 1200));
+    console.log(`[AssessmentsService] Calling real Claude API for assessment: problem "${input.problemId}"`);
+    try {
+      // problemId is `${topicSlug}#${n}` so SK is `PROBLEM#${problemId}`
+      const problemRes = await ddb.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: userPK(), SK: `PROBLEM#${input.problemId}` },
+        }),
+      );
+      const problemStatement: string = problemRes.Item?.problem ?? '(problem not found)';
 
-    // Crude heuristic just to make the mock feel responsive to input length.
-    // Real version: Claude call with structured JSON output + Zod validation.
-    const wordCount = input.solution.trim().split(/\s+/).length;
+      const response = await anthropic.messages.create({
+        model: MODEL,
+        max_tokens: 2000,
+        system:
+          'You are reviewing solutions submitted by software engineers who are learning. ' +
+          'Be encouraging but honest. Score reflects conceptual understanding, not code-golf quality. ' +
+          'Return only valid JSON with no markdown wrapping, prose, or explanation.',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `Topic: ${input.topicSlug}\n\n` +
+              `Problem: ${problemStatement}\n\n` +
+              `Submitted solution:\n${input.solution}\n\n` +
+              'Evaluate this solution and return JSON with this exact shape:\n' +
+              '{ "summary": string, "strengths": string[], "improvements": string[], ' +
+              '"conceptsCovered": string[], "score": number }\n\n' +
+              'summary: 1-2 sentences overall assessment\n' +
+              'strengths: 2-3 specific things done well\n' +
+              'improvements: 2-3 specific things to improve\n' +
+              'conceptsCovered: short slug-like strings for concepts demonstrated\n' +
+              'score: 0-100 integer\n' +
+              'Return only the JSON object, nothing else.',
+          },
+        ],
+      });
+
+      const block = response.content[0];
+      if (block.type !== 'text') throw new Error('Unexpected content type from Claude');
+
+      const parsed = JSON.parse(stripCodeFences(block.text));
+      return FeedbackSchema.parse(parsed);
+    } catch (err) {
+      console.error('[AssessmentsService] Claude API error, using mock feedback:', err);
+      return this.mockFeedback(input.solution);
+    }
+  }
+
+  private mockFeedback(solution: string): Feedback {
+    const wordCount = solution.trim().split(/\s+/).length;
     const score = Math.min(95, 50 + Math.floor(wordCount / 2));
-
     return {
-      summary:
-        'Solid attempt. The core idea comes through; a few tightenings would make it clearer.',
+      summary: 'Solid attempt. The core idea comes through; a few tightenings would make it clearer.',
       strengths: ['Clear structure', 'Addresses the question directly'],
-      improvements: [
-        'Consider edge cases',
-        'A concrete example would strengthen the answer',
-      ],
+      improvements: ['Consider edge cases', 'A concrete example would strengthen the answer'],
       conceptsCovered: ['basic-understanding'],
       score,
     };
   }
 
-  /** Updates the topic's confidence + lastPracticedAt after each submission. */
   private async touchTopic(slug: string, newScore: number, when: string) {
-    // Naive running average — fine for v1. Replace with EWMA later.
     await ddb.send(
       new UpdateCommand({
         TableName: TABLE_NAME,
@@ -119,8 +158,6 @@ export class AssessmentsService {
         },
       }),
     ).catch(() => {
-      // DynamoDB rejects arithmetic on missing attributes; for the first
-      // submission against a topic this falls through and we just set it.
       return ddb.send(
         new UpdateCommand({
           TableName: TABLE_NAME,
